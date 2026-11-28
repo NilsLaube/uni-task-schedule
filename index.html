@@ -902,7 +902,11 @@ dlg.addEventListener('click',e=>{
     dlg.querySelectorAll('[data-lu2]').forEach(sl=>{const v=+sl.value;if(v!==lecUnd(view.monday,sl.dataset.lu2)||(w.lecUnd&&w.lecUnd[sl.dataset.lu2]!=null)){w.lecUnd=w.lecUnd||{};if(w.lecUnd[sl.dataset.lu2]!==v){w.lecUnd[sl.dataset.lu2]=v;ch=true}}});if(ch)save(wid(sem().id,view.monday));dlg.querySelectorAll('[data-tp]').forEach(i=>{if(i.value.trim()!==topic(i.dataset.tp,wn))setTopic(i.dataset.tp,wn,i.value)});closeModal();render()}
 });
 modal.addEventListener('click',e=>{if(e.target===modal)closeModal()});
-document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.sug){e.target.click();return}if(e.key==='Enter'&&editing&&editing.topics&&e.target.dataset&&e.target.dataset.tp!=null){e.preventDefault();document.getElementById('tp_save').click();return}if(e.key==='Escape'&&modal.classList.contains('open'))closeModal()});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.sug){e.target.click();return}if(e.key==='Enter'&&editing&&editing.topics&&e.target.dataset&&e.target.dataset.tp!=null){e.preventDefault();document.getElementById('tp_save').click();return}if(e.key==='Escape'&&modal.classList.contains('open'))closeModal();
+  /* Enter in any dialog presses its main button (Save / Add / Done). Not on a focused button (Enter presses that one),
+     not while picking an autocomplete entry, and not in the note field, where Enter is a new line (Cmd+Enter saves there). */
+  if(e.key==='Enter'&&!e.defaultPrevented&&!e.isComposing&&modal.classList.contains('open')){const tg=e.target;
+    if(tg.tagName==='BUTTON'||(tg.tagName==='TEXTAREA'&&!e.metaKey))return;const p=dlg.querySelector('button.pri');if(p){e.preventDefault();p.click()}}});
 function openSession(id){const x=sesById(id);if(!x)return;const w=getWeek(view.monday,false),off=w&&w.cancelled.includes(id),wn=weekNo(view.monday);
   editing={ses:id};dlg.innerHTML=`<h2>${esc(sesName(x))} ${esc(x.kind.toLowerCase())}</h2><p class="note">${DAYS[x.day]} · ${fm(x.dur)} · ${x.once?'only this week':x.freq==='weekly'?'every week':'week '+x.freq+' only'}</p>
   ${x.kind==='Lecture'&&!off&&!missedIn(view.monday).includes(id)?`<div style="margin-top:12px"><span style="font-size:13px;color:var(--mute)">How well did you understand this lecture? (default ${LEC_DEFAULT})</span><div class="und">${[1,2,3,4,5,6,7,8,9,10].map(n=>`<button type="button" data-lu="${n}" data-id="${esc(id)}" aria-pressed="${lecUnd(view.monday,id)===n}">${n}</button>`).join('')}</div></div>`:''}
