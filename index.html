@@ -248,6 +248,15 @@ function migrate(){
   }
   if(cfg.v<4){cfg.semesters.forEach(s=>{if(!s.maxH)s.maxH=[9,9,9,9,9,4,3]});cfg.v=4;ch=true}
   if(cfg.v<5){cfg.semesters.forEach(s=>{if(!s.courses.some(c=>c.life))s.courses.push({id:'home',name:'Household',color:'#8a6d3b',life:true})});cfg.v=5;ch=true}
+  /* v6: other-task categories and their weekly templates no longer belong to a semester (cfg.life, cfg.lifeTpl) */
+  if(cfg.v<6){const life=[],lt=[],lifeIds=new Set();
+    cfg.semesters.forEach(s=>s.courses.filter(c=>c.life).forEach(c=>{if(!lifeIds.has(c.id)){lifeIds.add(c.id);life.push(c)}}));
+    const order=[sem(),...cfg.semesters.filter(s=>s!==sem())];
+    order.forEach(s=>s.templates.filter(t=>lifeIds.has(t.course)).forEach(t=>{if(!lt.some(x=>x.id===t.id))lt.push(t)}));
+    cfg.semesters.forEach(s=>{s.courses=s.courses.filter(c=>!c.life);s.templates=s.templates.filter(t=>!lifeIds.has(t.course))});
+    cfg.life=life;cfg.lifeTpl=lt;cfg.v=6;ch=true}
+  if(!cfg.life){cfg.life=[];ch=true}if(!cfg.lifeTpl){cfg.lifeTpl=[];ch=true}
+  if(syncLife())ch=true;
   return ch;
 }
 
@@ -256,8 +265,20 @@ let cfg=null, weeks={}, db=null, col=null, mode='local';
 const view={tab:'week',monday:key(mondayOf(new Date()))};
 const dirty=new Set(); let timer=null, flushing=false;
 const sem=()=>cfg.semesters.find(s=>s.id===cfg.active)||cfg.semesters[0];
-const learnC=()=>sem().courses.filter(c=>!c.life),lifeC=()=>sem().courses.filter(c=>c.life),isLife=t=>!!course(t.course).life;
-const course=id=>sem().courses.find(c=>c.id===id)||{name:'(deleted course)',color:'#888'};
+const learnC=()=>sem().courses.filter(c=>!c.life),lifeC=()=>cfg.life||[],isLife=t=>!!course(t.course).life;
+const allC=()=>[...sem().courses,...lifeC()];
+const course=id=>sem().courses.find(c=>c.id===id)||lifeC().find(c=>c.id===id)||{name:'(deleted course)',color:'#888'};
+/* other tasks are shown whatever semester is active: move them into the active semester's week documents */
+function syncLife(){const a=sem().id;let ch=false;
+  Object.entries(weeks).forEach(([id,w])=>{if(w.sem===a||!w.tasks)return;const lt=w.tasks.filter(isLife);if(!lt.length)return;
+    const tid=wid(a,w.monday),tw=weeks[tid]||(weeks[tid]={sem:a,monday:w.monday,tasks:[],cancelled:[]});
+    lt.forEach(t=>{if(!tw.tasks.some(z=>z.id===t.id))tw.tasks.push(t)});w.tasks=w.tasks.filter(t=>!isLife(t));dirty.add(id);dirty.add(tid);ch=true});
+  return ch}
+/* semester length: regular lectures and exercise classes stop after the last week */
+const semLen=()=>Math.max(1,+sem().len||14);
+const inLectures=mon=>{const n=weekNo(mon);return n>=1&&n<=semLen()};
+/* weekly templates that apply to a week: course templates only during the semester, other-task templates always */
+const tplFor=mon=>[...(inLectures(mon)?sem().templates:[]),...(cfg.lifeTpl||[])];
 const wid=(sid,mon)=>'w_'+sid+'_'+mon;
 function getWeek(mon,create){const id=wid(sem().id,mon);if(!weeks[id]&&create)weeks[id]={sem:sem().id,monday:mon,tasks:[],cancelled:[]};return weeks[id]}
 /* Mac app mode: the native shell injects window.__UTS_LOCAL__ / __UTS_DATA__ and saves what we post to a file on the Mac */
@@ -307,7 +328,7 @@ function abOf(mon){const n=weekNo(mon);return ((n+(sem().abShift||0))%2===1)?'A'
 function sessionsOn(dateK){
   const s=sem();if(diff(s.start,dateK)<0)return[];
   const d=parse(dateK),mon=key(mondayOf(d)),wd=(d.getDay()+6)%7,ab=abOf(mon),w=weeks[wid(s.id,mon)];
-  return s.sessions.filter(x=>x.day===wd&&(x.freq==='weekly'||x.freq===ab)&&!((w&&w.cancelled)||[]).includes(x.id)).concat(((w&&w.extra)||[]).filter(x=>x.day===wd));
+  return (inLectures(mon)?s.sessions:[]).filter(x=>x.day===wd&&(x.freq==='weekly'||x.freq===ab)&&!((w&&w.cancelled)||[]).includes(x.id)).concat(((w&&w.extra)||[]).filter(x=>x.day===wd));
 }
 const sesName=x=>x.course?course(x.course).name:(x.name||'Other');
 const sesColor=x=>x.course?course(x.course).color:'#5b6870';
@@ -361,7 +382,7 @@ function renderWeek(){
   const sugs=suggestions(mon),sc=sugCfg(),mixes=DAYS.map((_,d)=>dayMix(mon,d,w)),mixMax=Math.max(240,...mixes.map(m=>m.reduce((a,x)=>a+x.v+x.p,0)));
   const SL=[['','Sleep: ~'+String(sleepDef()).replace('.5','½')+' h (default)'],...[4,4.5,5,5.5,6,6.5,7,7.5,8,8.5,9,9.5,10,11].map(h=>[h,'Sleep: ~'+String(h).replace('.5','½')+' h'])];
   const cols=DAYS.map((dn,d)=>{
-    const dk=key(addD(m,d)),ses=sessionsOn(dk),allSes=(diff(s.start,dk)<0?[]:s.sessions.filter(x=>x.day===d&&(x.freq==='weekly'||x.freq===abOf(mon)))).concat((w.extra||[]).filter(x=>x.day===d));
+    const dk=key(addD(m,d)),ses=sessionsOn(dk),allSes=(diff(s.start,dk)<0||!inLectures(mon)?[]:s.sessions.filter(x=>x.day===d&&(x.freq==='weekly'||x.freq===abOf(mon)))).concat((w.extra||[]).filter(x=>x.day===d));
     const att=ses.filter(x=>attended(x,dk)),lm=att.filter(x=>x.kind==='Lecture').reduce((a,x)=>a+ +x.dur,0),em=att.filter(x=>x.kind!=='Lecture').reduce((a,x)=>a+ +x.dur,0);lecMin+=lm;exMin+=em;
     const tasks=w.tasks.filter(t=>effDay(t)===d);
     const st=tasks.filter(t=>t.done&&!isLife(t)).reduce((a,t)=>a+ +(t.actual||0),0),pl=tasks.filter(t=>!t.done&&!isLife(t)).reduce((a,t)=>a+ +(t.dur||0),0);
@@ -387,9 +408,9 @@ function renderWeek(){
       <button class="add" data-add="${d}">+ Add task</button><button class="add add2" data-addses="${d}">+ Add lecture / exercise</button>
       <select class="daysel${(w.maxOv||{})[d]!=null?' set':''}" data-maxov="${d}" aria-label="Max hours on ${dn}">${opts([['','Max: '+String(maxBase(d)).replace('.5','½')+' h (default)'],...Array.from({length:29},(_,i)=>i/2).map(v=>[v,'Max: '+String(v).replace('.5','½')+' h'])],(w.maxOv||{})[d]??'')}</select>
       <select class="daysel${(w.sleep||{})[d]!=null?' set':''}" data-sleep="${d}" aria-label="Sleep the night after ${dn}">${opts(SL,(w.sleep||{})[d]??'')}</select>${mixChart(mixes[d],mixMax,dn)}</section>`}).join('');
-  const isEmpty=!w.tasks.length&&s.templates.length;
-  return `<div class="weekbar"><div><h1>Week ${wk>0?wk:'–'} <span style="font-weight:500;color:var(--mute);font-size:.6em">${nice(m)} – ${nice(addD(m,6))}</span>${wk>0?`<span class="ab">Week ${abOf(mon)}</span>`:''}</h1></div>
-    <div class="nav"><button data-nav="-1" aria-label="Previous week">←</button><button data-nav="0">This week</button><button data-nav="1" aria-label="Next week">→</button>${wk>0?'<button data-topics="1">Topics & lectures</button>':''}${isEmpty?'<button class="pri" data-fill="1">Fill from weekly templates</button>':''}${carry?`<button data-carry="1">Bring ${carry} unfinished from last week</button>`:''}</div></div>
+  const isEmpty=!w.tasks.length&&tplFor(mon).length,lec=inLectures(mon);
+  return `<div class="weekbar"><div><h1>Week ${wk>0?wk:'–'} <span style="font-weight:500;color:var(--mute);font-size:.6em">${nice(m)} – ${nice(addD(m,6))}</span>${lec?`<span class="ab">Week ${abOf(mon)}</span>`:wk>semLen()?'<span class="ab" style="background:var(--mute)">After the semester</span>':''}</h1></div>
+    <div class="nav"><button data-nav="-1" aria-label="Previous week">←</button><button data-nav="0">This week</button><button data-nav="1" aria-label="Next week">→</button>${lec?'<button data-topics="1">Topics & lectures</button>':''}${isEmpty?'<button class="pri" data-fill="1">Fill from weekly templates</button>':''}${carry?`<button data-carry="1">Bring ${carry} unfinished from last week</button>`:''}</div></div>
   <div class="sum"><span>Lectures<b>${fh(lecMin)}</b></span><span>Exercise classes<b>${fh(exMin)}</b></span><span>Self-study logged<b>${fh(logged)}</b></span><span>Total learned<b>${fh(lecMin+exMin+logged)}</b></span>
     <span>Tasks done<b>${doneT.length} of ${w.tasks.length}</b></span><span>Self-study planned<b>${fh(planned)}</b></span>${ot.length?`<span>Other tasks<b>${oDone.length} of ${ot.length} · ${fh(oLogged)}</b></span>`:''}<span>Actual vs planned<b>${ratio?'×'+ratio.toFixed(2):'–'}</b></span></div>
   <div class="sugbar"><label class="tick"><input type="checkbox" data-sugon="1"${sc.on?' checked':''}><span>Recap suggestions</span></label>
@@ -601,7 +622,7 @@ function timeBox(){
   const actSorted=acts.slice().sort((x,y)=>A[y[0]]-A[x[0]]);
   const actDonut=donut(actSorted.map(a=>({v:A[a[0]],color:a[2],label:a[1]})),fh(tot),'all tracked time');
   const actRows=actSorted.map(a=>`<tr><td><span class="sw" style="background:${a[2]}"></span>${a[1]}</td><td class="r">${fh(A[a[0]])}</td><td class="r">${Math.round(A[a[0]]/tot*100)}%</td></tr>`).join('');
-  const cs=sem().courses.filter(c=>D.crs[c.id]).map(c=>({c,...D.crs[c.id],t:D.crs[c.id].lec+D.crs[c.id].exc+D.crs[c.id].self})).sort((a,b)=>(a.c.life-b.c.life)||(b.t-a.t));
+  const cs=allC().filter(c=>D.crs[c.id]).map(c=>({c,...D.crs[c.id],t:D.crs[c.id].lec+D.crs[c.id].exc+D.crs[c.id].self})).sort((a,b)=>(a.c.life-b.c.life)||(b.t-a.t));
   const cmax=Math.max(...cs.map(x=>x.t),1);
   const ctot=cs.reduce((a,x)=>a+x.t,0)||1;
   const crsDonut=donut(cs.map(x=>({v:x.t,color:x.c.color,label:x.c.name})),fh(ctot),'by course');
@@ -669,14 +690,16 @@ function renderInsights(){
 /* ---------- overview: tasks per course and week of material ---------- */
 const TSHORT={'Home exercise':'Home ex.','Exercise':'Exercise','Wrap-up / notes':'Wrap-up','Bonus / prep':'Bonus','Quiz':'Quiz','Review':'Review','Other':'Other'};
 function overviewData(){
-  const s=sem(),cur=key(mondayOf(new Date())),todayK=key(new Date()),n=Math.max(+s.len||14,weekNo(cur)),cells={};
+  const s=sem(),cur=key(mondayOf(new Date())),todayK=key(new Date()),cells={};
+  /* columns: the semester's weeks, extended only as far as weeks after it that actually have tasks */
+  const n=Math.max(semLen(),...Object.values(weeks).filter(w=>w.sem===s.id&&w.tasks&&w.tasks.length&&diff(w.monday,cur)>=0).map(w=>weekNo(w.monday)));
   const add=(cid,mw,it)=>{if(mw<1||mw>n)return;(cells[cid+'|'+mw]=cells[cid+'|'+mw]||[]).push(it)};
   for(let wk=1;wk<=n;wk++){const mon=key(addD(parse(s.start),(wk-1)*7)),w=weeks[wid(s.id,mon)];
     if(w&&w.tasks.length){const groups={};w.tasks.forEach(t=>{const g=t.group||t.id;(groups[g]=groups[g]||[]).push(t)});
       Object.values(groups).forEach(ts=>{const t=ts[0],done=ts.filter(x=>x.done).length,last=Math.max(...ts.map(effDay)),dk=key(addD(parse(mon),last));
         const st=done===ts.length?'done':diff(dk,todayK)>0?'late':'open';
         add(t.course,matWeek(mon,t),{st,type:t.type,title:String(t.title).replace(/\s*\(\d+\/\d+\)$/,''),parts:ts.length,done,mon,sub:t.sub||''})})}
-    else s.templates.forEach(tp=>add(tp.course,wk+(+tp.mat||0),{st:'assumed',type:tp.type,title:tp.title,parts:+tp.parts||1,done:0,mon,sub:''}))}
+    else tplFor(mon).forEach(tp=>add(tp.course,wk+(+tp.mat||0),{st:'assumed',type:tp.type,title:tp.title,parts:+tp.parts||1,done:0,mon,sub:''}))}
   return{n,cells,cur};
 }
 function renderOverview(){
@@ -695,14 +718,14 @@ function renderOverview(){
   <div class="ovwrap"><table class="ov"><thead><tr><th class="ovc">Course</th>${wks.map(wk=>`<th class="${wk===cw?'cur':''}">Week ${wk}${wk===cw?' · now':''}</th>`).join('')}</tr></thead><tbody>
   ${[...learnC(),...(lifeC().length?[{sep:1}]:[]),...lifeC()].map(c=>{if(c.sep)return `<tr class="ovsep"><th class="ovc">Other tasks</th><td colspan="${n}"></td></tr>`;const rowAll=wks.flatMap(wk=>cells[c.id+'|'+wk]||[]);return `<tr><th class="ovc"><span class="sw" style="background:${esc(c.color)}"></span>${esc(c.name)}${tot(rowAll)}</th>
     ${wks.map(wk=>{const xs=(cells[c.id+'|'+wk]||[]).filter(show),tp=topic(c.id,wk);return `<td class="${wk===cw?'cur':''}">${tp?`<div class="ovtp" title="${esc(tp)}">${esc(tp)}</div>`:''}${xs.map(x=>chip(x,c)).join('')}</td>`}).join('')}</tr>`}).join('')}
-  <tr class="ovsum"><th class="ovc">All</th>${wks.map(wk=>{const xs=s.courses.flatMap(c=>cells[c.id+'|'+wk]||[]),k=cnt(xs),real=xs.length-k.assumed;return `<td class="${wk===cw?'cur':''}">${real?`${k.done}/${real} done`:''}${k.late?`<br><b class="late">${k.late} overdue</b>`:''}${k.assumed?`<br><span class="note">${k.assumed} assumed</span>`:''}</td>`}).join('')}</tr>
+  <tr class="ovsum"><th class="ovc">All</th>${wks.map(wk=>{const xs=allC().flatMap(c=>cells[c.id+'|'+wk]||[]),k=cnt(xs),real=xs.length-k.assumed;return `<td class="${wk===cw?'cur':''}">${real?`${k.done}/${real} done`:''}${k.late?`<br><b class="late">${k.late} overdue</b>`:''}${k.assumed?`<br><span class="note">${k.assumed} assumed</span>`:''}</td>`}).join('')}</tr>
   </tbody></table></div>`;
 }
 /* time per course on one day: attended sessions + done tasks (logged) as solid, open tasks (estimate) as planned */
 function dayMix(mon,d,w){const dk=key(addD(parse(mon),d)),m={};const C=(id,name,color,life)=>m[id]=m[id]||{id,name,color,life,v:0,p:0};
   sessionsOn(dk).filter(x=>attended(x,dk)).forEach(x=>{const o=x.course?C(x.course,course(x.course).name,course(x.course).color,false):C('_ses','Other sessions','#5b6870',false);o.v+=+x.dur});
   (w.tasks||[]).filter(t=>effDay(t)===d).forEach(t=>{const c=course(t.course),o=C(t.course,c.name,c.color,!!c.life);if(t.done)o.v+=+(t.actual||t.dur||0);else o.p+=+(t.dur||0)});
-  const order=sem().courses.map(c=>c.id);return Object.values(m).filter(o=>o.v+o.p>0).sort((a,b)=>(a.life-b.life)||((order.indexOf(a.id)+1||99)-(order.indexOf(b.id)+1||99)))}
+  const order=allC().map(c=>c.id);return Object.values(m).filter(o=>o.v+o.p>0).sort((a,b)=>(a.life-b.life)||((order.indexOf(a.id)+1||99)-(order.indexOf(b.id)+1||99)))}
 function mixChart(xs,max,dn){if(!xs.length)return '<div class="mix empty-mix" aria-hidden="true"></div>';
   const tot=xs.reduce((a,x)=>a+x.v+x.p,0),H=v=>(v/max*100).toFixed(1)+'%';
   const tip=x=>`${x.name}: ${fm(x.v+x.p)}${x.p?' ('+fm(x.p)+' still planned)':''}`;
@@ -721,7 +744,7 @@ function infoize(root){root.querySelectorAll('p.note').forEach(p=>{if(p.id||p.cl
   if(hd){hd.appendChild(el);p.remove()}else{p.replaceWith(el)}})}
 function opts(list,sel){return list.map(([v,l])=>`<option value="${esc(v)}"${String(v)===String(sel)?' selected':''}>${esc(l)}</option>`).join('')}
 function renderSetup(){
-  const s=sem(),cs=learnC().map(c=>[c.id,c.name]),csAll=[...learnC(),...lifeC()].map(c=>[c.id,c.name+(c.life?' (other)':'')]),dy=DAYS.map((d,i)=>[i,d]),du=DURS.map(d=>[d,fm(d)]);
+  const s=sem(),cs=learnC().map(c=>[c.id,c.name]),dy=DAYS.map((d,i)=>[i,d]),du=DURS.map(d=>[d,fm(d)]);
   return `<div class="setup">
   <div class="box"><h2>Semester</h2><div class="row" style="margin-top:12px">
     <label>Active semester<select data-k="active">${opts(cfg.semesters.map(x=>[x.id,x.name]),s.id)}</select></label>
@@ -731,15 +754,22 @@ function renderSetup(){
     <label>Week 1 is<select data-k="abShift">${opts([[0,'Week A'],[1,'Week B']],s.abShift||0)}</select></label>
     <button data-semadd="new">New empty semester</button><button data-semadd="copy">Copy this semester</button>
     ${cfg.semesters.length>1?'<button data-semdel="1">Delete semester…</button>':''}</div>
+    <p class="note" id="semend">Week ${semLen()} ends on Sunday ${nice(addD(parse(s.start),semLen()*7-1))} ${addD(parse(s.start),semLen()*7-1).getFullYear()}. After that, lectures and exercise classes no longer show in the week view and only your other-task templates are filled in. Other tasks and one-off sessions you add still work.</p>
     <p class="note">This week is week ${weekNo(view.monday)}, ${abOf(view.monday)}. If your two-week rhythm is the other way round, switch "Week 1 is".</p></div>
   <div class="box"><h2>Courses</h2><div class="scroll"><table><thead><tr><th>Colour</th><th>Name</th><th>Kept after 1 day (%)</th><th>Boost per repetition</th><th></th></tr></thead><tbody>
     ${learnC().map(c=>`<tr><td style="width:70px"><input type="color" data-c="courses" data-id="${esc(c.id)}" data-f="color" value="${esc(c.color)}"></td><td><input data-c="courses" data-id="${esc(c.id)}" data-f="name" value="${esc(c.name)}"></td>
       <td style="width:140px"><input type="number" min="5" max="95" step="5" data-cret="p1" data-id="${esc(c.id)}" value="${esc(rp(c.id).p1)}"></td><td style="width:170px"><select data-cret="k" data-id="${esc(c.id)}">${opts([[1,'Low'],[1.5,'Low–medium'],[2,'Medium'],[2.5,'Medium–high'],[3,'High']],rp(c.id).k)}</select></td><td style="width:90px"><button class="sm ghost" data-del="courses" data-id="${esc(c.id)}">Remove</button></td></tr>`).join('')}
     </tbody></table></div><button class="sm" data-new="courses" style="margin-top:10px">+ Course</button></div>
-  <div class="box"><h2>Other task categories (not learning)</h2><p class="note">For tasks you want to plan and track that aren't studying, like household chores, sport or admin. They have no retention curve, no recap suggestions and don't count as learning time or towards your max study hours. Add weekly templates for them in "Weekly task templates" below.</p>
+  <div class="box"><h2>Other task categories (not learning)</h2><p class="note">For tasks you want to plan and track that aren't studying, like household chores, sport or admin. They have no retention curve, no recap suggestions and don't count as learning time or towards your max study hours. These categories, their weekly templates and their tasks belong to no semester: they stay the same when you switch or add a semester, and they keep going after the semester's last week.</p>
     <div class="scroll"><table><thead><tr><th>Colour</th><th>Name</th><th></th></tr></thead><tbody>
-    ${lifeC().map(c=>`<tr><td style="width:70px"><input type="color" data-c="courses" data-id="${esc(c.id)}" data-f="color" value="${esc(c.color)}"></td><td><input data-c="courses" data-id="${esc(c.id)}" data-f="name" value="${esc(c.name)}"></td><td style="width:90px"><button class="sm ghost" data-del="courses" data-id="${esc(c.id)}">Remove</button></td></tr>`).join('')||'<tr><td colspan="3" class="empty">No categories yet.</td></tr>'}
-    </tbody></table></div><button class="sm" data-new="life" style="margin-top:10px">+ Category</button></div>
+    ${lifeC().map(c=>`<tr><td style="width:70px"><input type="color" data-c="life" data-id="${esc(c.id)}" data-f="color" value="${esc(c.color)}"></td><td><input data-c="life" data-id="${esc(c.id)}" data-f="name" value="${esc(c.name)}"></td><td style="width:90px"><button class="sm ghost" data-del="life" data-id="${esc(c.id)}">Remove</button></td></tr>`).join('')||'<tr><td colspan="3" class="empty">No categories yet.</td></tr>'}
+    </tbody></table></div><button class="sm" data-new="life" style="margin-top:10px">+ Category</button>
+    <h3 style="margin-top:18px">Weekly templates for other tasks</h3>
+    ${lifeC().length?`<div class="scroll"><table><thead><tr><th>Category</th><th>Type</th><th>Title</th><th>Day</th><th>Estimate</th><th>Due</th><th></th></tr></thead><tbody>
+    ${(cfg.lifeTpl||[]).map(x=>`<tr><td><select data-c="lifeTpl" data-id="${esc(x.id)}" data-f="course">${opts(lifeC().map(c=>[c.id,c.name]),x.course)}</select></td><td><select data-c="lifeTpl" data-id="${esc(x.id)}" data-f="type">${opts(LIFE_TYPES.map(t=>[t,t]),x.type)}</select></td>
+      <td><input data-c="lifeTpl" data-id="${esc(x.id)}" data-f="title" value="${esc(x.title)}"></td><td><select data-c="lifeTpl" data-id="${esc(x.id)}" data-f="day" data-num="1">${opts(dy,x.day)}</select></td>
+      <td><select data-c="lifeTpl" data-id="${esc(x.id)}" data-f="dur" data-num="1">${opts(du,x.dur)}</select></td><td><select data-c="lifeTpl" data-id="${esc(x.id)}" data-f="due">${opts([['','None'],...dy],x.due)}</select></td><td><button class="sm ghost" data-del="lifeTpl" data-id="${esc(x.id)}">Remove</button></td></tr>`).join('')||'<tr><td colspan="7" class="empty">No templates yet.</td></tr>'}
+    </tbody></table></div><button class="sm" data-new="lifeTpl" style="margin-top:10px">+ Template</button>`:'<p class="empty">Add a category first.</p>'}</div>
   <div class="box"><h2>Weekly sessions (lectures and exercise classes)</h2><div class="scroll"><table><thead><tr><th>Course</th><th>Kind</th><th>Day</th><th>Length</th><th>Repeats</th><th>Covers material from</th><th></th></tr></thead><tbody>
     ${s.sessions.map(x=>`<tr><td><select data-c="sessions" data-id="${esc(x.id)}" data-f="course">${opts(cs,x.course)}</select></td><td><select data-c="sessions" data-id="${esc(x.id)}" data-f="kind">${opts([['Lecture','Lecture'],['Exercise','Exercise class']],x.kind)}</select></td>
       <td><select data-c="sessions" data-id="${esc(x.id)}" data-f="day" data-num="1">${opts(dy,x.day)}</select></td><td><select data-c="sessions" data-id="${esc(x.id)}" data-f="dur" data-num="1">${opts(du,x.dur)}</select></td>
@@ -747,7 +777,7 @@ function renderSetup(){
       <td>${x.kind==='Lecture'?'<span class="note">New material</span>':`<select data-c="sessions" data-id="${esc(x.id)}" data-f="mat" data-num="1">${opts(MATS,x.mat||0)}</select>`}</td><td><button class="sm ghost" data-del="sessions" data-id="${esc(x.id)}">Remove</button></td></tr>`).join('')}
     </tbody></table></div><button class="sm" data-new="sessions" style="margin-top:10px">+ Session</button></div>
   <div class="box"><h2>Weekly task templates</h2><p class="note">"Fill from weekly templates" on an empty week adds these. Deadline weekday is optional; it means the next such day on or after the planned day. Parts split the estimate into separate tasks on consecutive days, starting on the template's day.</p><div class="scroll"><table><thead><tr><th>Course</th><th>Type</th><th>Title</th><th>Day</th><th>Estimate (total)</th><th>Parts</th><th>Material from</th><th>Due</th><th></th></tr></thead><tbody>
-    ${s.templates.map(x=>`<tr><td><select data-c="templates" data-id="${esc(x.id)}" data-f="course">${opts(csAll,x.course)}</select></td><td><select data-c="templates" data-id="${esc(x.id)}" data-f="type">${opts(typesFor(x.course).map(t=>[t,t]),x.type)}</select></td>
+    ${s.templates.map(x=>`<tr><td><select data-c="templates" data-id="${esc(x.id)}" data-f="course">${opts(cs,x.course)}</select></td><td><select data-c="templates" data-id="${esc(x.id)}" data-f="type">${opts(typesFor(x.course).map(t=>[t,t]),x.type)}</select></td>
       <td><input data-c="templates" data-id="${esc(x.id)}" data-f="title" value="${esc(x.title)}"></td><td><select data-c="templates" data-id="${esc(x.id)}" data-f="day" data-num="1">${opts(dy,x.day)}</select></td>
       <td><select data-c="templates" data-id="${esc(x.id)}" data-f="dur" data-num="1">${opts(du,x.dur)}</select></td><td><select data-c="templates" data-id="${esc(x.id)}" data-f="parts" data-num="1">${opts([[1,'1'],[2,'2'],[3,'3'],[4,'4']],x.parts||1)}</select></td><td><select data-c="templates" data-id="${esc(x.id)}" data-f="mat" data-num="1">${opts(MATS,x.mat||0)}</select></td><td><select data-c="templates" data-id="${esc(x.id)}" data-f="due">${opts([['','None'],...dy],x.due)}</select></td><td><button class="sm ghost" data-del="templates" data-id="${esc(x.id)}">Remove</button></td></tr>`).join('')}
     </tbody></table></div><button class="sm" data-new="templates" style="margin-top:10px">+ Template</button></div>
@@ -944,7 +974,7 @@ main.addEventListener('click',e=>{
   if(b.dataset.nav!=null){const n=+b.dataset.nav;if(n===0){const t=key(mondayOf(new Date()));if(t!==mon)goWeek(diff(mon,t)>0?1:-1,t)}else goWeek(n)}
   else if(b.dataset.carry){const pm=key(addD(parse(mon),-7)),pw=getWeek(pm,true),w=getWeek(mon,true),mv=pw.tasks.filter(t=>!t.done);
     pw.tasks=pw.tasks.filter(t=>t.done);mv.forEach(t=>w.tasks.push({...t,mat:(+t.mat||0)-1}));save(wid(s.id,pm));save(wid(s.id,mon));render()}
-  else if(b.dataset.fill){const w=getWeek(mon,true);s.templates.forEach(tp=>{let due='';if(tp.due!==''&&tp.due!=null){const off=((+tp.due-tp.day)+7)%7;due=key(addD(parse(mon),tp.day+off))}
+  else if(b.dataset.fill){const w=getWeek(mon,true);tplFor(mon).forEach(tp=>{let due='';if(tp.due!==''&&tp.due!=null){const off=((+tp.due-tp.day)+7)%7;due=key(addD(parse(mon),tp.day+off))}
     w.tasks.push(...splitTask({id:uid(),course:tp.course,type:tp.type,title:tp.title,day:tp.day,dur:tp.dur,due,mat:+tp.mat||0},+tp.parts||1,mon))});save(wid(s.id,mon));render()}
   else if(b.dataset.done){e.stopPropagation();const w=getWeek(mon,true),t=w.tasks.find(z=>z.id===b.dataset.done);if(t.done){t.done=false;save(wid(s.id,mon));render()}else{openTask(mon,{...t,done:true,doneDay:t.day,actual:t.actual||null},false);document.getElementById('f_act').focus()}}
   else if(b.dataset.gow){view.monday=b.dataset.gow;view.tab='week';render();window.scrollTo(0,0)}
@@ -959,22 +989,26 @@ main.addEventListener('click',e=>{
     if(c.act.move!=null)t.day=c.act.move;else{const i=w.tasks.indexOf(t);w.tasks.splice(i,1,...splitTask(t,2,mon))}save(wid(s.id,mon));render()}
   else if(b.dataset.task)openTask(mon,getWeek(mon,true).tasks.find(z=>z.id===b.dataset.task),false);
   else if(b.dataset.new){const id=uid(),cid=s.courses[0]?.id;
-    if(b.dataset.new==='life')s.courses.push({id,name:'New category',color:'#'+(0x1000000+Math.random()*0xffffff|0).toString(16).slice(1),life:true});
+    if(b.dataset.new==='lifeTpl')cfg.lifeTpl.push({id,course:lifeC()[0]?.id,type:'Chore',title:'New task',day:0,dur:30,due:'',parts:1,mat:0});
+    if(b.dataset.new==='life')cfg.life.push({id,name:'New category',color:'#'+(0x1000000+Math.random()*0xffffff|0).toString(16).slice(1),life:true});
     if(b.dataset.new==='courses')s.courses.push({id,name:'New course',color:'#'+(0x1000000+Math.random()*0xffffff|0).toString(16).slice(1)});
     if(b.dataset.new==='sessions')s.sessions.push({id,course:cid,kind:'Lecture',day:0,dur:120,freq:'weekly'});
     if(b.dataset.new==='templates')s.templates.push({id,course:cid,type:'Home exercise',title:'New task',day:0,dur:60,due:'',parts:2});
     if(b.dataset.new==='items')s.constraints.items.push({id,name:'New item',hours:1,days:[0,1,2,3,4]});save('config');render()}
   else if(b.dataset.del){const k=b.dataset.del,id=b.dataset.id;
     if(k==='courses'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Sure?';return}s.courses=s.courses.filter(c=>c.id!==id);s.sessions=s.sessions.filter(x=>x.course!==id);s.templates=s.templates.filter(x=>x.course!==id)}
+    else if(k==='life'){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Sure?';return}cfg.life=cfg.life.filter(c=>c.id!==id);cfg.lifeTpl=cfg.lifeTpl.filter(x=>x.course!==id)}
+    else if(k==='lifeTpl')cfg.lifeTpl=cfg.lifeTpl.filter(x=>x.id!==id);
     else if(k==='items')s.constraints.items=s.constraints.items.filter(x=>x.id!==id);else s[k]=s[k].filter(x=>x.id!==id);save('config');render()}
   else if(b.dataset.semadd){const id='s'+uid(),mon0=key(mondayOf(new Date()));const base=b.dataset.semadd==='copy'?JSON.parse(JSON.stringify(s)):{courses:[],sessions:[],templates:[],constraints:{sleep:s.constraints.sleep,items:JSON.parse(JSON.stringify(s.constraints.items))}};
-    cfg.semesters.push({...base,id,name:b.dataset.semadd==='copy'?s.name+' (copy)':'New semester',start:mon0,abShift:0});cfg.active=id;save('config');render()}
+    cfg.semesters.push({...base,id,name:b.dataset.semadd==='copy'?s.name+' (copy)':'New semester',start:mon0,abShift:0});cfg.active=id;syncLife();save('config');render()}
   else if(b.dataset.semdel){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to delete "'+s.name+'" and its weeks';return}
-    Object.keys(weeks).filter(k=>weeks[k].sem===s.id).forEach(k=>{delete weeks[k];save(k)});cfg.semesters=cfg.semesters.filter(x=>x.id!==s.id);cfg.active=cfg.semesters[0].id;save('config');render()}
+    cfg.active=cfg.semesters.find(x=>x.id!==s.id).id;syncLife();/* keep other tasks: move them to the next semester first */
+    Object.keys(weeks).filter(k=>weeks[k].sem===s.id).forEach(k=>{delete weeks[k];save(k)});cfg.semesters=cfg.semesters.filter(x=>x.id!==s.id);save('config');render()}
   else if(b.dataset.exp){const ta=document.getElementById('json');ta.value=JSON.stringify({cfg,weeks});ta.select();if(NATIVE&&window.webkit.messageHandlers.clip){window.webkit.messageHandlers.clip.postMessage(ta.value);b.textContent='Copied'}else{try{navigator.clipboard.writeText(ta.value).then(()=>{b.textContent='Copied'},()=>{b.textContent='Selected: press Ctrl+C'})}catch(err){b.textContent='Selected: press Ctrl+C'}}}
   else if(b.dataset.reveal){try{window.webkit.messageHandlers.reveal.postMessage('')}catch(err){}}
   else if(b.dataset.imp){if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Click again to replace everything';return}
-    try{const d=JSON.parse(document.getElementById('json').value);if(!d.cfg||!d.cfg.semesters)throw 0;Object.keys(weeks).forEach(k=>dirty.add(k));cfg=d.cfg;weeks=d.weeks||{};save('config');Object.keys(weeks).forEach(k=>dirty.add(k));render()}
+    try{const d=JSON.parse(document.getElementById('json').value);if(!d.cfg||!d.cfg.semesters)throw 0;Object.keys(weeks).forEach(k=>dirty.add(k));cfg=d.cfg;weeks=d.weeks||{};migrate();save('config');Object.keys(weeks).forEach(k=>dirty.add(k));render()}
     catch(err){b.textContent='That text is not a valid backup'}}
 });
 main.addEventListener('change',e=>{
@@ -996,10 +1030,10 @@ main.addEventListener('change',e=>{
   if(el.dataset.sleep!=null){const w=getWeek(view.monday,true);w.sleep=w.sleep||{};if(el.value==='')delete w.sleep[el.dataset.sleep];else w.sleep[el.dataset.sleep]=+el.value;el.classList.toggle('set',el.value!=='');save(wid(s.id,view.monday));return}
   if(el.dataset.topiccourse!=null){view.topicCourse=el.value;render();return}
   if(el.dataset.k){const k=el.dataset.k,v=el.value;
-    if(k==='active'){cfg.active=v}else if(k==='semName')s.name=v||s.name;else if(k==='start'){if(v)s.start=key(mondayOf(parse(v)))}else if(k==='abShift')s.abShift=+v;else if(k==='len')s.len=Math.max(1,Math.min(30,+v||14));else if(k==='sleep')s.constraints.sleep=Math.max(0,+v||0);
+    if(k==='active'){cfg.active=v;syncLife()}else if(k==='semName')s.name=v||s.name;else if(k==='start'){if(v)s.start=key(mondayOf(parse(v)))}else if(k==='abShift')s.abShift=+v;else if(k==='len')s.len=Math.max(1,Math.min(30,+v||14));else if(k==='sleep')s.constraints.sleep=Math.max(0,+v||0);
     save('config');render();return}
   if(el.dataset.iday!=null){const it=s.constraints.items.find(i=>i.id===el.dataset.id),d=+el.dataset.iday;it.days=el.checked?[...new Set([...it.days,d])].sort():it.days.filter(x=>x!==d);save('config');render();return}
-  if(el.dataset.c){const list=el.dataset.c==='items'?s.constraints.items:s[el.dataset.c],o=list.find(x=>x.id===el.dataset.id);let v=el.value;
+  if(el.dataset.c){const list=el.dataset.c==='items'?s.constraints.items:el.dataset.c==='life'?cfg.life:el.dataset.c==='lifeTpl'?cfg.lifeTpl:s[el.dataset.c],o=list.find(x=>x.id===el.dataset.id);let v=el.value;
     if(el.dataset.num)v=+v;else if(el.dataset.f==='due')v=v===''?'':+v;o[el.dataset.f]=v;
     if(el.dataset.c==='templates'&&el.dataset.f==='course'){const ts=typesFor(v);if(!ts.includes(o.type))o.type=ts[0];if(course(v).life){o.mat=0;o.parts=1}}
     save('config');render()}
