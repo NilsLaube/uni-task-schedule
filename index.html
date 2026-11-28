@@ -165,6 +165,13 @@ th{font-weight:600;color:var(--mute);font-size:13px}td.r,th.r{text-align:right;w
 .hint{background:color-mix(in srgb,var(--acc) 10%,transparent);border-radius:8px;padding:8px 11px;font-size:13px}
 .und{display:flex;gap:4px}.und button{min-height:34px;padding:2px 11px}.und button[aria-pressed=true]{background:var(--acc);color:var(--bg);border-color:var(--acc)}
 .acts{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.acwrap{position:relative;display:grid}
+.ac{position:absolute;z-index:12;top:calc(100% + 4px);left:0;right:0;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 12px 34px rgba(0,0,0,.18);display:grid;gap:1px}
+.ac[hidden]{display:none}.achead{font-size:12px;color:var(--mute);padding:4px 8px 2px}
+.ac button{border:0;background:none;border-radius:7px;min-height:0;padding:6px 8px;text-align:left;display:grid;grid-template-columns:10px minmax(0,1fr);column-gap:9px;align-items:center;color:var(--ink)}
+.ac button i{width:10px;height:10px;border-radius:50%;background:var(--c)}.ac .act{font-size:14px}.ac .act b{font-weight:650}
+.ac .acm{grid-column:2;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ac button:hover,.ac button[aria-selected=true]{background:color-mix(in srgb,var(--acc) 12%,transparent)}
 textarea.json{width:100%;min-height:140px;font:12px/1.4 ui-monospace,monospace}
 @media(prefers-reduced-motion:no-preference){.task{transition:transform .12s}.task:active{transform:scale(.98)}}
 </style>
@@ -771,7 +778,7 @@ function openTask(mon,t,isNew){
   dlg.innerHTML=`<h2>${isNew?'New task':'Edit task'}</h2><div class="form">
     <label>Course or category<select id="f_course"><optgroup label="Courses">${opts(learnC().map(c=>[c.id,c.name]),x.course)}</optgroup>${lifeC().length?`<optgroup label="Other tasks (not learning)">${opts(lifeC().map(c=>[c.id,c.name]),x.course)}</optgroup>`:''}</select></label>
     <label>Type<select id="f_type">${opts(typesFor(x.course).map(t=>[t,t]),x.type)}</select></label>
-    <label class="full">Title<input id="f_title" value="${esc(x.title)}"></label>
+    <div class="full acwrap"><label>Title<input id="f_title" value="${esc(x.title)}" autocomplete="off"${isNew?' role="combobox" aria-autocomplete="list" aria-controls="f_ac" aria-expanded="false"':''}></label><div class="ac" id="f_ac" role="listbox" hidden></div></div>
     <label class="full">Sub-exercises (optional)<input id="f_sub" placeholder="e.g. 1a–2c" value="${esc(x.sub||'')}"></label>
     <label>Planned day<select id="f_day">${opts(DAYS.map((d,i)=>[i,d]),x.day)}</select></label>
     <label>Estimate<select id="f_dur">${opts(durList(x.dur).map(d=>[d,fm(d)]),x.dur)}</select></label>
@@ -788,6 +795,56 @@ function openTask(mon,t,isNew){
     <div class="acts"><span style="display:flex;gap:8px">${isNew?'':'<button id="f_del">Delete</button>'}${isNew||x.done?'':'<button id="f_next">Move to next week</button>'}</span><span style="display:flex;gap:8px"><button id="f_cancel">Cancel</button><button class="pri" id="f_save">Save</button></span></div>`;
   modal.classList.add('open');lifeMode();hint();document.getElementById('f_title').focus();
 }
+/* ---------- title autocomplete (like Apple Calendar) ----------
+   While typing the title of a NEW task, earlier tasks with a matching title are listed.
+   Picking one copies its course, type, title, estimate (whole task if it was split, plus the number of parts),
+   material offset, sub-exercises and deadline (same distance from the planned day). Day, done state and notes stay as they are. */
+const baseTitle=s=>String(s||'').replace(/\s*\(\d+\/\d+\)$/,'');
+function pastMatches(q){
+  q=q.trim().toLowerCase();if(!q)return[];
+  const groups={};
+  semTasks().forEach(({t,mon})=>{const g=t.group?mon+'|'+t.group:t.id,o=groups[g];
+    if(!o)groups[g]={t,mon,total:+t.dur||0,n:1};else{o.total+=+t.dur||0;o.n++;if(+t.day<+o.t.day)o.t=t}});
+  const uniq={};
+  Object.values(groups).forEach(o=>{const base=baseTitle(o.t.title),lc=base.toLowerCase();
+    const pos=lc.startsWith(q)?0:lc.split(/[\s\-–\/(]+/).some(w=>w.startsWith(q))?1:q.length>=3&&lc.includes(q)?2:-1;if(pos<0)return;
+    const when=key(addD(parse(o.mon),+o.t.day)),k=lc+'|'+o.t.course,u=uniq[k];
+    if(!u)uniq[k]={...o,base,pos,when,uses:1};else{u.uses++;if(diff(u.when,when)>0)Object.assign(u,{...o,base,pos,when,uses:u.uses})}});
+  return Object.values(uniq).filter(o=>sem().courses.some(c=>c.id===o.t.course))
+    .sort((a,b)=>a.pos-b.pos||diff(a.when,b.when)||a.base.localeCompare(b.base)).slice(0,6);
+}
+function acMark(s,q){const lc=s.toLowerCase();q=q.trim().toLowerCase();let i=lc.startsWith(q)?0:-1;
+  if(i<0){const m=lc.search(new RegExp('(^|[\\s\\-–/(])'+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));i=m<0?lc.indexOf(q):m+(/[\s\-–/(]/.test(lc[m])?1:0)}
+  return i<0?esc(s):esc(s.slice(0,i))+'<b>'+esc(s.slice(i,i+q.length))+'</b>'+esc(s.slice(i+q.length))}
+function acShow(){const inp=document.getElementById('f_title'),box=document.getElementById('f_ac');if(!inp||!box||!editing||!editing.isNew)return;
+  const q=inp.value,ms=pastMatches(q);editing.ac={ms,sel:-1};
+  if(!ms.length){acHide();return}
+  box.innerHTML='<div class="achead">Earlier tasks</div>'+ms.map((o,i)=>{const c=course(o.t.course);
+    return `<button type="button" role="option" id="f_ac${i}" data-ac="${i}" aria-selected="false" style="--c:${esc(c.color)}"><i></i><span class="act">${acMark(o.base,q)}</span>
+      <span class="acm">${esc(c.name)} · ${esc(o.t.type)} · ${fm(o.total)}${o.n>1?' in '+o.n+' parts':''} · ${diff(key(new Date()),o.when)>0?'planned':'last'} ${nice(parse(o.when))}${o.uses>1?' · '+o.uses+'×':''}</span></button>`}).join('');
+  box.hidden=false;inp.setAttribute('aria-expanded','true')}
+function acHide(){const box=document.getElementById('f_ac'),inp=document.getElementById('f_title');if(box){box.hidden=true;box.innerHTML=''}
+  if(inp){inp.setAttribute('aria-expanded','false');inp.removeAttribute('aria-activedescendant')}if(editing)editing.ac=null}
+function acMove(dir){const a=editing&&editing.ac;if(!a||!a.ms.length)return;let s=a.sel+dir;if(s>a.ms.length-1)s=-1;if(s<-1)s=a.ms.length-1;a.sel=s;
+  document.querySelectorAll('#f_ac [data-ac]').forEach(b=>b.setAttribute('aria-selected',+b.dataset.ac===a.sel));
+  const inp=document.getElementById('f_title');if(a.sel>=0)inp.setAttribute('aria-activedescendant','f_ac'+a.sel);else inp.removeAttribute('aria-activedescendant')}
+function acApply(o){const g=id=>document.getElementById(id),t=o.t,fire=el=>el.dispatchEvent(new Event('change',{bubbles:true}));
+  const cs=g('f_course');cs.value=t.course;fire(cs);
+  const ty=g('f_type');if([...ty.options].some(x=>x.value===t.type)){ty.value=t.type;fire(ty)}
+  g('f_title').value=o.base;g('f_sub').value=t.sub||'';
+  const ds=g('f_dur'),dur=String(o.total||t.dur||60);if(![...ds.options].some(x=>x.value===dur))ds.add(new Option(fm(+dur),dur));ds.value=dur;fire(ds);
+  const ps=g('f_parts');if(ps)ps.value=String(Math.min(4,o.n));
+  const ms=g('f_mat');if(ms&&[...ms.options].some(x=>x.value===String(+t.mat||0)))ms.value=String(+t.mat||0);
+  const du=g('f_due');if(t.due){const off=diff(key(addD(parse(o.mon),+t.day)),t.due);du.value=off>=0?key(addD(parse(editing.mon),+g('f_day').value+off)):''}else du.value='';
+  editing.applied=false;hint();acHide();g('f_title').focus()}
+dlg.addEventListener('input',e=>{if(e.target.id==='f_title')acShow()});
+dlg.addEventListener('keydown',e=>{if(e.target.id!=='f_title'||!editing||!editing.ac)return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();acMove(e.key==='ArrowDown'?1:-1)}
+  else if(e.key==='Enter'&&editing.ac.sel>=0){e.preventDefault();acApply(editing.ac.ms[editing.ac.sel])}
+  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();acHide()}
+  else if(e.key==='Tab')acHide()});
+dlg.addEventListener('mousedown',e=>{const b=e.target.closest('[data-ac]');if(!b||!editing||!editing.ac)return;e.preventDefault();acApply(editing.ac.ms[+b.dataset.ac])});
+dlg.addEventListener('focusout',e=>{if(e.target.id==='f_title')setTimeout(()=>{if(document.activeElement&&document.activeElement.id!=='f_title')acHide()},0)});
 /* split one task into n parts on consecutive days (spacing); n=1 returns it unchanged */
 function splitTask(t,n,mon){
   if(n<=1)return[t];const base=String(t.title).replace(/\s*\(\d+\/\d+\)$/,''),g=uid(),each=Math.max(15,Math.round((+t.dur||60)/n/15)*15);
