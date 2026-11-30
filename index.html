@@ -594,19 +594,33 @@ function sec(id,title,inner,style){view.closed=view.closed||[];return `<details 
 /* ---------- time analytics: only time that has happened (attended sessions up to today, logged time of ticked-off tasks) ---------- */
 const ACTS=[['lec','Lectures','#3d5a80'],['exc','Exercise classes','#7aa0c4'],['Home exercise','Home exercises','#0b5d63'],['Exercise','Exercises','#3f8f87'],
   ['Wrap-up / notes','Wrap-ups and notes','#84b59f'],['Review','Reviews and recaps','#c9a227'],['Quiz','Quizzes','#d17b49'],['Bonus / prep','Bonus and prep','#b0543c'],['ostudy','Other study','#8d8a83'],['life','Other tasks (not learning)','#b9aa95']];
+/* Period of the time analytics: 'week' | 'last' | '4w' | 'sem' | 'w:<monday>' (one week) | 'range' (view.tFrom..view.tTo, Mondays).
+   Returns [from, to] as date keys; 'to' never lies after today. */
+function periodRange(period){
+  const s=sem(),today=new Date(),todayK=key(today),thisMon=key(mondayOf(today));let from,to=todayK;
+  if(period==='week')from=thisMon;
+  else if(period==='last'){from=key(addD(parse(thisMon),-7));to=key(addD(parse(thisMon),-1))}
+  else if(period==='4w')from=key(addD(today,-27));
+  else if(period&&period.startsWith('w:')){from=period.slice(2);to=key(addD(parse(from),6))}
+  else if(period==='range'){let a=view.tFrom||key(addD(parse(thisMon),-21)),b=view.tTo||thisMon;if(diff(a,b)<0)[a,b]=[b,a];from=a;to=key(addD(parse(b),6))}
+  else from=s.start;
+  if(diff(s.start,from)<0)from=s.start;if(diff(to,todayK)<0)to=todayK;
+  return[from,to];
+}
+/* Mondays of the semester's weeks up to this week (newest first) */
+function pastWeeks(){const s=sem(),out=[];for(let m=key(mondayOf(new Date()));diff(s.start,m)>=0;m=key(addD(parse(m),-7)))out.push(m);return out}
+const weekLabel=m=>'Week '+weekNo(m)+' ('+nice(parse(m))+' – '+nice(addD(parse(m),6))+')';
 function timeData(period){
-  const s=sem(),today=new Date(),todayK=key(today);let from;
-  if(period==='week')from=key(mondayOf(today));else if(period==='4w')from=key(addD(today,-27));else from=s.start;
-  if(diff(s.start,from)<0)from=s.start;
+  const s=sem(),[from,todayK]=periodRange(period);
   const act={},crs={},wk={};ACTS.forEach(a=>act[a[0]]=0);
   const C=id=>crs[id]=crs[id]||{lec:0,exc:0,self:0};const W=mn=>wk[mn]=wk[mn]||{lec:0,exc:0,self:0,life:0};
   let days=0;
-  for(let k=from;diff(k,todayK)>=0;k=key(addD(parse(k),1))){days++;const mn=key(mondayOf(parse(k)));
+  for(let k=from;diff(from,todayK)>=0&&diff(k,todayK)>=0;k=key(addD(parse(k),1))){days++;const mn=key(mondayOf(parse(k)));
     sessionsOn(k).filter(x=>attended(x,k)).forEach(x=>{const f=x.kind==='Lecture'?'lec':'exc';act[f]+=+x.dur;W(mn)[f]+=+x.dur;if(x.course)C(x.course)[f]+=+x.dur})}
   semTasks().forEach(({t,mon})=>{if(!t.done||!t.actual)return;const k=tDate(mon,t);if(diff(from,k)<0||diff(k,todayK)<0)return;const m=+t.actual,mn=key(mondayOf(parse(k)));
     if(isLife(t)){act.life+=m;W(mn).life+=m;C(t.course).self+=m;return}
     const a=act[t.type]!=null&&!['lec','exc','life','ostudy'].includes(t.type)?t.type:'ostudy';act[a]+=m;W(mn).self+=m;C(t.course).self+=m});
-  return{from,days,act,crs,wk};
+  return{from,to:todayK,days,act,crs,wk};
 }
 /* donut chart: segs = [{v,color,label}] */
 function donut(segs,center,sub){const T=segs.reduce((a,s)=>a+s.v,0)||1,R=70,C=2*Math.PI*R,gap=segs.length>1?1.5:0;let off=0;
@@ -615,8 +629,13 @@ function donut(segs,center,sub){const T=segs.reduce((a,s)=>a+s.v,0)||1,R=70,C=2*
   <text x="100" y="98" text-anchor="middle" font-size="24" font-weight="650" fill="var(--ink)" font-family="Inter Tight,Inter,sans-serif">${center}</text><text x="100" y="120" text-anchor="middle" font-size="12" fill="var(--mute)">${esc(sub)}</text></svg>`}
 function timeBox(){
   const p=view.tPeriod||'week',D=timeData(p),A=D.act,tot=Object.values(A).reduce((a,b)=>a+b,0),contact=A.lec+A.exc,learn=tot-A.life,self=learn-contact;
-  const pLabel={week:'this week',['4w']:'the last 4 weeks',sem:'this semester'}[p];
-  const head=`<div class="row" style="margin:6px 0 14px"><label class="mini">Period<select data-tperiod="1">${opts([['week','This week so far'],['4w','Last 4 weeks'],['sem','Whole semester so far']],p)}</select></label><span class="note" style="margin:0">From ${nice(parse(D.from))} to today, ${D.days} day${D.days===1?'':'s'}.</span></div>`;
+  const wkList=pastWeeks(),[ra,rb]=(()=>{let a=view.tFrom||wkList[Math.min(3,wkList.length-1)]||'',b=view.tTo||wkList[0]||'';if(a&&b&&diff(a,b)<0)[a,b]=[b,a];return[a,b]})();
+  const pLabel=p==='week'?'this week':p==='last'?'last week':p==='4w'?'over the last 4 weeks':p==='sem'?'this semester':p.startsWith('w:')?'in week '+weekNo(p.slice(2)):'in weeks '+weekNo(ra)+'–'+weekNo(rb);
+  const og=(label,list)=>list.length?`<optgroup label="${esc(label)}">${opts(list,p)}</optgroup>`:'';
+  const toToday=diff(D.to,key(new Date()))===0&&!p.startsWith('w:')&&p!=='range'&&p!=='last';
+  const head=`<div class="row" style="margin:6px 0 14px;align-items:center"><label class="mini">Period<select data-tperiod="1">${opts([['week','This week so far'],['last','Last week'],['4w','Last 4 weeks'],['sem','Whole semester so far'],['range','Custom range of weeks…']],p)}${og('A single week',wkList.map(m=>['w:'+m,weekLabel(m)]))}</select></label>
+    ${p==='range'&&wkList.length?`<label class="mini">From<select data-trange="from">${opts(wkList.slice().reverse().map(m=>[m,weekLabel(m)]),ra)}</select></label><label class="mini">to<select data-trange="to">${opts(wkList.map(m=>[m,weekLabel(m)]),rb)}</select></label>`:''}
+    <span class="note" style="margin:0">${D.days?`${nice(parse(D.from))} to ${toToday?'today':nice(parse(D.to))}, ${D.days} day${D.days===1?'':'s'}.`:'This period is before the semester starts.'}</span></div>`;
   if(!tot)return sec('time','How you spent your time',head+'<p class="empty">Nothing recorded in this period yet.</p>');
   const acts=ACTS.filter(a=>A[a[0]]>0);
   const actSorted=acts.slice().sort((x,y)=>A[y[0]]-A[x[0]]);
@@ -1024,7 +1043,8 @@ main.addEventListener('change',e=>{
   if(el.dataset.maxh!=null){s.maxH=[...(s.maxH||DEF_MAX)];s.maxH[+el.dataset.maxh]=Math.max(0,Math.min(16,+el.value||0));save('config');return}
   if(el.dataset.cret){const c=s.courses.find(x=>x.id===el.dataset.id),r=el.dataset.cret;c.ret={...rp(c.id),[r]:r==='p1'?Math.min(95,Math.max(5,+el.value||50)):+el.value};save('config');render();return}
   if(el.dataset.topic!=null){setTopic(el.dataset.cid,+el.dataset.topic,el.value);return}
-  if(el.dataset.tperiod){view.tPeriod=el.value;render();return}
+  if(el.dataset.tperiod){view.tPeriod=el.value;if(el.value==='range'&&!view.tFrom){const l=pastWeeks();view.tTo=l[0];view.tFrom=l[Math.min(3,l.length-1)]}render();return}
+  if(el.dataset.trange){view[el.dataset.trange==='from'?'tFrom':'tTo']=el.value;render();return}
   if(el.dataset.ovf){const sl=(main.querySelector('.ovwrap')||{}).scrollLeft||0;view.ovFilter=el.value;render();const w2=main.querySelector('.ovwrap');if(w2)w2.scrollLeft=sl;return}
   if(el.dataset.maxov!=null){const w=getWeek(view.monday,true);w.maxOv=w.maxOv||{};if(el.value==='')delete w.maxOv[el.dataset.maxov];else w.maxOv[el.dataset.maxov]=+el.value;save(wid(s.id,view.monday));render();return}
   if(el.dataset.sleep!=null){const w=getWeek(view.monday,true);w.sleep=w.sleep||{};if(el.value==='')delete w.sleep[el.dataset.sleep];else w.sleep[el.dataset.sleep]=+el.value;el.classList.toggle('set',el.value!=='');save(wid(s.id,view.monday));return}
