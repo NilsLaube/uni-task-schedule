@@ -211,17 +211,17 @@ const fm=m=>{m=Math.round(m||0);if(m<60)return m+' min';const h=Math.floor(m/60)
 const fh=m=>(Math.round((m||0)/6)/10).toLocaleString('en')+' h';
 const nice=d=>d.getDate()+' '+d.toLocaleString('en',{month:'short'});
 
+/* example data for the very first start: a generic semester that begins this Monday */
 function seed(){
   const C=(id,name,color)=>({id,name,color});
   const S=(course,kind,day,dur,freq='weekly')=>({id:uid(),course,kind,day,dur,freq,mat:0});
   const T=(course,type,title,day,dur,parts=1)=>({id:uid(),course,type,title,day,dur,due:'',parts,mat:/last week/i.test(title)?-1:0});
-  return {v:5,active:'hs26',ret:{p1:50,k:2},semesters:[{id:'hs26',name:'Autumn 2026',start:'2026-09-14',abShift:0,topics:{},maxH:[9,9,9,9,9,4,3],
-    courses:[C('mech','Mechanics','#c2410c'),C('edms','EDMS','#6d28d9'),C('ana','Analysis I','#0b5d63'),C('la','Linear Algebra','#1d4ed8'),C('chem','Chemistry','#15803d'),C('cs','Computer Science','#be185d'),{id:'home',name:'Household',color:'#8a6d3b',life:true}],
-    sessions:[S('mech','Lecture',0,120),S('edms','Lecture',0,60),S('edms','Exercise',0,180),S('ana','Lecture',0,120,'A'),S('mech','Lecture',1,120),S('la','Lecture',1,120),S('cs','Lecture',2,120),S('ana','Lecture',2,120,'B'),
-      S('mech','Exercise',3,120),S('chem','Lecture',3,120),S('cs','Exercise',3,120),S('ana','Lecture',4,120,'B'),S('ana','Exercise',4,120),S('la','Exercise',4,120),S('chem','Exercise',4,120)],
-    templates:[T('chem','Home exercise',"Chemistry home exercise (last week's)",0,60,2),T('ana','Bonus / prep','Analysis I bonus',0,30),
-      T('la','Home exercise','Linear Algebra home exercise',2,90,2),T('mech','Home exercise','Mechanics home exercise',2,90,2),T('cs','Home exercise','Computer Science home exercise',2,90,2),
-      T('ana','Home exercise','Analysis I home exercise',4,120,2),T('ana','Quiz','Analysis I quiz',4,15)],
+  return {v:5,active:'ex1',ret:{p1:50,k:2},semesters:[{id:'ex1',name:'Example semester',start:key(mondayOf(new Date())),len:14,abShift:0,topics:{},maxH:[9,9,9,9,9,4,3],
+    courses:[C('calc','Calculus','#0b5d63'),C('phys','Physics','#c2410c'),C('prog','Programming','#be185d'),C('stat','Statistics','#1d4ed8'),C('econ','Economics','#15803d'),{id:'home',name:'Household',color:'#8a6d3b',life:true}],
+    sessions:[S('calc','Lecture',0,120),S('prog','Lecture',0,120),S('phys','Lecture',1,120),S('stat','Lecture',1,90),S('calc','Exercise',2,120),S('econ','Lecture',2,120),
+      S('phys','Exercise',3,120,'A'),S('prog','Exercise',3,120),S('stat','Exercise',3,90,'B'),S('calc','Lecture',4,120),S('econ','Exercise',4,90)],
+    templates:[T('calc','Home exercise','Calculus problem set',1,120,2),T('phys','Home exercise',"Physics problem set (last week's)",0,90,2),
+      T('prog','Home exercise','Programming assignment',2,120,2),T('stat','Home exercise','Statistics exercises',3,60),T('econ','Wrap-up / notes','Economics reading',4,60),T('calc','Quiz','Calculus quiz',4,15)],
     constraints:{sleep:7.5,items:[{id:uid(),name:'Meals and breaks',hours:2,days:[0,1,2,3,4,5,6]},{id:uid(),name:'Commute',hours:1,days:[0,1,2,3,4]}]}}]};
 }
 
