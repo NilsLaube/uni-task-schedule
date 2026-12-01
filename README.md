@@ -81,3 +81,7 @@ To move data from the browser or online version: in the old version, go to **Set
 | `Info.plist`, `icon-1024.png` | App bundle metadata and icon |
 | `fonts/` | Inter and Inter Tight (SIL Open Font License, see `fonts/OFL.txt`) |
 | `docs/screenshots/` | Screenshots made with demo data |
+
+## License
+
+[MIT](LICENSE). The bundled Inter fonts are under the SIL Open Font License (`fonts/OFL.txt`).
