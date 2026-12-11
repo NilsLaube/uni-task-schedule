@@ -845,21 +845,22 @@ function openTask(mon,t,isNew){
   modal.classList.add('open');lifeMode();hint();document.getElementById('f_title').focus();
 }
 /* ---------- title autocomplete (like Apple Calendar) ----------
-   While typing the title of a NEW task, earlier tasks with a matching title are listed.
+   While typing the title of a NEW task, earlier tasks with a matching title are listed (course tasks and other tasks alike).
    Picking one copies its course, type, title, estimate (whole task if it was split, plus the number of parts),
    material offset, sub-exercises and deadline (same distance from the planned day). Day, done state and notes stay as they are. */
 const baseTitle=s=>String(s||'').replace(/\s*\(\d+\/\d+\)$/,'');
 function pastMatches(q){
   q=q.trim().toLowerCase();if(!q)return[];
-  const groups={};
-  semTasks().forEach(({t,mon})=>{const g=t.group?mon+'|'+t.group:t.id,o=groups[g];
+  const groups={},sid=sem().id,known=c=>sem().courses.some(x=>x.id===c)||lifeC().some(x=>x.id===c);
+  /* course tasks from this semester; other-task categories belong to no semester, so theirs come from every semester */
+  Object.values(weeks).flatMap(w=>w.tasks.filter(t=>w.sem===sid||isLife(t)).map(t=>({t,mon:w.monday}))).forEach(({t,mon})=>{const g=t.group?mon+'|'+t.group:t.id,o=groups[g];
     if(!o)groups[g]={t,mon,total:+t.dur||0,n:1};else{o.total+=+t.dur||0;o.n++;if(+t.day<+o.t.day)o.t=t}});
   const uniq={};
   Object.values(groups).forEach(o=>{const base=baseTitle(o.t.title),lc=base.toLowerCase();
     const pos=lc.startsWith(q)?0:lc.split(/[\s\-–\/(]+/).some(w=>w.startsWith(q))?1:q.length>=3&&lc.includes(q)?2:-1;if(pos<0)return;
     const when=key(addD(parse(o.mon),+o.t.day)),k=lc+'|'+o.t.course,u=uniq[k];
     if(!u)uniq[k]={...o,base,pos,when,uses:1};else{u.uses++;if(diff(u.when,when)>0)Object.assign(u,{...o,base,pos,when,uses:u.uses})}});
-  return Object.values(uniq).filter(o=>sem().courses.some(c=>c.id===o.t.course))
+  return Object.values(uniq).filter(o=>known(o.t.course))
     .sort((a,b)=>a.pos-b.pos||diff(a.when,b.when)||a.base.localeCompare(b.base)).slice(0,6);
 }
 function acMark(s,q){const lc=s.toLowerCase();q=q.trim().toLowerCase();let i=lc.startsWith(q)?0:-1;
