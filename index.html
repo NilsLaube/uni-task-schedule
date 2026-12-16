@@ -383,7 +383,7 @@ function renderWeek(){
   const SL=[['','Sleep: ~'+String(sleepDef()).replace('.5','½')+' h (default)'],...[4,4.5,5,5.5,6,6.5,7,7.5,8,8.5,9,9.5,10,11].map(h=>[h,'Sleep: ~'+String(h).replace('.5','½')+' h'])];
   const cols=DAYS.map((dn,d)=>{
     const dk=key(addD(m,d)),ses=sessionsOn(dk),allSes=(diff(s.start,dk)<0||!inLectures(mon)?[]:s.sessions.filter(x=>x.day===d&&(x.freq==='weekly'||x.freq===abOf(mon)))).concat((w.extra||[]).filter(x=>x.day===d));
-    const att=ses.filter(x=>attended(x,dk)),lm=att.filter(x=>x.kind==='Lecture').reduce((a,x)=>a+ +x.dur,0),em=att.filter(x=>x.kind!=='Lecture').reduce((a,x)=>a+ +x.dur,0);lecMin+=lm;exMin+=em;
+    const att=ses.filter(x=>attended(x,dk)),lm=att.filter(x=>x.kind==='Lecture').reduce((a,x)=>a+sesMin(x,dk),0),em=att.filter(x=>x.kind!=='Lecture').reduce((a,x)=>a+sesMin(x,dk),0);lecMin+=lm;exMin+=em;
     const tasks=w.tasks.filter(t=>effDay(t)===d);
     const st=tasks.filter(t=>t.done&&!isLife(t)).reduce((a,t)=>a+ +(t.actual||0),0),pl=tasks.filter(t=>!t.done&&!isLife(t)).reduce((a,t)=>a+ +(t.dur||0),0);
     const ol=tasks.filter(isLife),olm=ol.reduce((a,t)=>a+ +(t.done&&t.actual?t.actual:t.dur||0),0);
@@ -393,7 +393,7 @@ function renderWeek(){
       <div class="load tot">Total learned <b>${fm(lm+em+st)}</b>${pl?' · '+fm(pl)+' to do':''}</div>${ol.length?`<div class="load">Other tasks ${fm(olm)} (${ol.filter(t=>t.done).length}/${ol.length} done)</div>`:''}
       ${(()=>{const ld=dayLoad(mon,d,w),mx=maxMin(d,mon);return `<div class="meter${ld>mx?' hot':''}" title="${fm(ld)} planned of your max ${fm(mx)}"><i style="width:${Math.min(100,ld/Math.max(mx,1)*100)}%"></i></div><div class="load">${fm(ld)} of max ${fm(mx)}</div>`})()}
       ${allSes.length?'<div class="lbl">Sessions</div>':''}
-      ${allSes.map(x=>{const off=!ses.includes(x),ms=!off&&missedIn(mon).includes(x.id);return `<button class="ses${off?' off':''}${ms?' miss':''}" style="background:${esc(sesColor(x))}" data-ses="${esc(x.id)}">${esc(sesName(x))}<small>${esc(x.kind==='Lecture'?'Lecture':'Exercise class')} · ${fm(x.dur)}${off?' · cancelled':''}${ms?' · not attended':''}${x.kind==='Lecture'&&!off&&!ms&&w.lecUnd&&w.lecUnd[x.id]!=null?' · understood '+w.lecUnd[x.id]+'/10':''}${x.once?' · this week only':''}</small>${x.kind==='Lecture'&&topic(x.course,wk)?`<small class="tp">${esc(topic(x.course,wk))}</small>`:''}</button>`}).join('')}
+      ${allSes.map(x=>{const off=!ses.includes(x),ms=!off&&missedIn(mon).includes(x.id);return `<button class="ses${off?' off':''}${ms?' miss':''}" style="background:${esc(sesColor(x))}" data-ses="${esc(x.id)}">${esc(sesName(x))}<small>${esc(x.kind==='Lecture'?'Lecture':'Exercise class')} · ${!off&&!ms&&w.sesAct&&w.sesAct[x.id]!=null?fm(w.sesAct[x.id])+' of '+fm(x.dur):fm(x.dur)}${off?' · cancelled':''}${ms?' · not attended':''}${x.kind==='Lecture'&&!off&&!ms&&w.lecUnd&&w.lecUnd[x.id]!=null?' · understood '+w.lecUnd[x.id]+'/10':''}${x.once?' · this week only':''}</small>${x.kind==='Lecture'&&topic(x.course,wk)?`<small class="tp">${esc(topic(x.course,wk))}</small>`:''}</button>`}).join('')}
       ${tasks.length?'<div class="lbl">Tasks</div>':''}
       ${tasks.map(t=>{const c=course(t.course),fl=(ck.byTask[t.id]||[]);const n=t.done?nights(mon,t):null;
         return `<div class="task${t.done?' done':''}" draggable="true" data-task="${esc(t.id)}" style="--c:${esc(c.color)}">
@@ -422,7 +422,7 @@ function renderWeek(){
     <label class="mini">at most<select data-sugf="max">${opts([[4,'4'],[6,'6'],[8,'8'],[12,'12']],sc.max)}</select> per week</label>
     <span class="note" style="margin:0">${sugs.length?sugs.length+' shown hatched. Click one to add it, × to dismiss.'+(sugs.skipped?' '+sugs.skipped+' more didn\'t fit under your daily max.':''):diff(key(mondayOf(new Date())),mon)<0?'Not shown for past weeks.':(sugs.skipped?sugs.skipped+' recap'+(sugs.skipped>1?'s':'')+' needed, but no day has room under your daily max.':'Nothing needs a recap this week.')}</span>`:'<span class="note" style="margin:0">Suggests short recaps when the retention estimate says a week\'s material is fading.</span>'}
     ${(w.dismissed||[]).length&&sc.on?`<button class="sm ghost" data-sugreset="1">Show dismissed again</button>`:''}</div>
-  <p class="note">Lectures and exercise classes this week count as attended unless you mark them cancelled or "didn't attend" (click the session).</p>
+  <p class="note">Lectures and exercise classes this week count as attended for their planned length unless you mark them cancelled or "didn't attend", or set how long they actually took (click the session).</p>
   <div class="gridwrap" style="margin-top:14px"><div class="week">${cols}</div></div>
   <div class="box" style="margin-top:22px"><h2>Checks for this week ${info(`<ul class="principles">
     <li><b>Sleep in between.</b> Home exercises and exercises get flagged when they share a day with the same course's lecture or exercise class.</li>
@@ -444,6 +444,8 @@ function setTopic(cid,wn,v){const s=sem();s.topics=s.topics||{};s.topics[cid]=s.
 /* attendance: a session can be marked "didn't attend" for one week (it still happened, so it isn't cancelled) */
 const missedIn=mon=>{const w=weeks[wid(sem().id,mon)];return(w&&w.missed)||[]};
 const attended=(x,k)=>!missedIn(key(mondayOf(parse(k)))).includes(x.id);
+/* actual length of a session in one week (w.sesAct[id], minutes), e.g. when it ended early; otherwise its planned length */
+const sesMin=(x,k)=>{const w=weeks[wid(sem().id,key(mondayOf(parse(k))))],v=w&&w.sesAct?w.sesAct[x.id]:null;return v==null?+x.dur:+v};
 const LEC_DEFAULT=9;
 const lecUnd=(mon,id)=>{const w=weeks[wid(sem().id,mon)],v=w&&w.lecUnd?w.lecUnd[id]:null;return v==null?LEC_DEFAULT:+v};
 /* Retention model for one course and one week's material.
@@ -482,7 +484,7 @@ const maxBase=d=>(sem().maxH||DEF_MAX)[d]??DEF_MAX[d];
 const maxMin=(d,mon)=>{const w=mon?weeks[wid(sem().id,mon)]:null,o=w&&w.maxOv?w.maxOv[d]:null;return(o==null?maxBase(d):+o)*60};
 /* everything on a day: lectures and exercise classes you attend + tasks (logged time if done, else the estimate) */
 function dayLoad(mon,d,w){const dk=key(addD(parse(mon),d));
-  return sessionsOn(dk).filter(x=>attended(x,dk)).reduce((a,x)=>a+ +x.dur,0)+(w.tasks||[]).filter(t=>effDay(t)===d&&!isLife(t)).reduce((a,t)=>a+ +(t.done&&t.actual?t.actual:t.dur||0),0)}
+  return sessionsOn(dk).filter(x=>attended(x,dk)).reduce((a,x)=>a+sesMin(x,dk),0)+(w.tasks||[]).filter(t=>effDay(t)===d&&!isLife(t)).reduce((a,t)=>a+ +(t.done&&t.actual?t.actual:t.dur||0),0)}
 /* Recap suggestions.
    Materials are handled newest first. For each, find the first day its estimated retention drops below the threshold.
    The recap goes to the day with the most room (lowest load vs. daily max) from the day before that to two days after,
@@ -558,7 +560,7 @@ function dayChart(){
   const s=sem(),today=new Date(),todayK=key(today),study={};
   semTasks().forEach(({t,mon})=>{if(t.done&&t.actual&&!isLife(t)){const k=tDate(mon,t);study[k]=(study[k]||0)+ +t.actual}});
   const days=[];for(let i=27;i>=0;i--){const k=key(addD(today,-i));if(diff(s.start,k)>=0)days.push(k)}
-  const val=k=>({s:sessionsOn(k).filter(x=>attended(x,k)).reduce((a,x)=>a+ +x.dur,0),a:study[k]||0});
+  const val=k=>({s:sessionsOn(k).filter(x=>attended(x,k)).reduce((a,x)=>a+sesMin(x,k),0),a:study[k]||0});
   const vs=days.map(k=>({k,...val(k)})),mx=Math.max(60,...vs.map(v=>v.s+v.a));
   const all=[];for(let k=s.start;diff(k,todayK)>=0;k=key(addD(parse(k),1)))all.push({k,...val(k)});
   const wd=DAYS.map((d,i)=>{const xs=all.filter(v=>(parse(v.k).getDay()+6)%7===i);const n=xs.length||1;return{d,s:xs.reduce((a,v)=>a+v.s,0)/n,a:xs.reduce((a,v)=>a+v.a,0)/n}});
@@ -567,7 +569,7 @@ function dayChart(){
   <div class="cols lab" style="grid-template-columns:repeat(${vs.length||1},minmax(0,1fr))">${vs.map((v,i)=>`<span>${(parse(v.k).getDay()===1||i===vs.length-1)?nice(parse(v.k)):''}</span>`).join('')}</div>
   <div class="legend"><span><i style="background:color-mix(in srgb,var(--mute) 45%,transparent)"></i>Lectures and exercise classes</span><span><i style="background:var(--acc)"></i>Self-study logged</span><span>Tallest day: ${fh(mx)}</span></div>
   <h3 style="margin-top:18px">Average by weekday, whole semester</h3><div class="bars">${wd.map(v=>`<div class="bar"><span>${v.d}</span><span class="tr"><span class="p" style="width:${v.s/wmx*100}%;background:color-mix(in srgb,var(--mute) 45%,transparent)"></span><span class="a" style="left:${v.s/wmx*100}%;width:${v.a/wmx*100}%;top:0;height:100%;border-radius:0 4px 4px 0"></span></span><span class="n">${fh(v.s)} + ${fh(v.a)}</span></div>`).join('')}</div>
-  <p class="note">Sessions count as attended unless you marked them cancelled or not attended. Self-study is the logged time of tasks you ticked off.</p>`;
+  <p class="note">Sessions count as attended for their planned length (or the actual length you set) unless you marked them cancelled or not attended. Self-study is the logged time of tasks you ticked off.</p>`;
 }
 function retBox(){
   const s=sem(),wk=semWeeks(),ids=retIds();
@@ -616,7 +618,7 @@ function timeData(period){
   const C=id=>crs[id]=crs[id]||{lec:0,exc:0,self:0};const W=mn=>wk[mn]=wk[mn]||{lec:0,exc:0,self:0,life:0};
   let days=0;
   for(let k=from;diff(from,todayK)>=0&&diff(k,todayK)>=0;k=key(addD(parse(k),1))){days++;const mn=key(mondayOf(parse(k)));
-    sessionsOn(k).filter(x=>attended(x,k)).forEach(x=>{const f=x.kind==='Lecture'?'lec':'exc';act[f]+=+x.dur;W(mn)[f]+=+x.dur;if(x.course)C(x.course)[f]+=+x.dur})}
+    sessionsOn(k).filter(x=>attended(x,k)).forEach(x=>{const f=x.kind==='Lecture'?'lec':'exc',v=sesMin(x,k);act[f]+=v;W(mn)[f]+=v;if(x.course)C(x.course)[f]+=v})}
   semTasks().forEach(({t,mon})=>{if(!t.done||!t.actual)return;const k=tDate(mon,t);if(diff(from,k)<0||diff(k,todayK)<0)return;const m=+t.actual,mn=key(mondayOf(parse(k)));
     if(isLife(t)){act.life+=m;W(mn).life+=m;C(t.course).self+=m;return}
     const a=act[t.type]!=null&&!['lec','exc','life','ostudy'].includes(t.type)?t.type:'ostudy';act[a]+=m;W(mn).self+=m;C(t.course).self+=m});
@@ -742,7 +744,7 @@ function renderOverview(){
 }
 /* time per course on one day: attended sessions + done tasks (logged) as solid, open tasks (estimate) as planned */
 function dayMix(mon,d,w){const dk=key(addD(parse(mon),d)),m={};const C=(id,name,color,life)=>m[id]=m[id]||{id,name,color,life,v:0,p:0};
-  sessionsOn(dk).filter(x=>attended(x,dk)).forEach(x=>{const o=x.course?C(x.course,course(x.course).name,course(x.course).color,false):C('_ses','Other sessions','#5b6870',false);o.v+=+x.dur});
+  sessionsOn(dk).filter(x=>attended(x,dk)).forEach(x=>{const o=x.course?C(x.course,course(x.course).name,course(x.course).color,false):C('_ses','Other sessions','#5b6870',false);o.v+=sesMin(x,dk)});
   (w.tasks||[]).filter(t=>effDay(t)===d).forEach(t=>{const c=course(t.course),o=C(t.course,c.name,c.color,!!c.life);if(t.done)o.v+=+(t.actual||t.dur||0);else o.p+=+(t.dur||0)});
   const order=allC().map(c=>c.id);return Object.values(m).filter(o=>o.v+o.p>0).sort((a,b)=>(a.life-b.life)||((order.indexOf(a.id)+1||99)-(order.indexOf(b.id)+1||99)))}
 function mixChart(xs,max,dn){if(!xs.length)return '<div class="mix empty-mix" aria-hidden="true"></div>';
@@ -917,6 +919,7 @@ function hint(){const g=id=>document.getElementById(id),h=g('f_hint');if(!h)retu
   const sug=nearest(+g('f_dur').value*cr.r);
   h.innerHTML=`Your ${esc(course(cid).name)} ${esc(ty.toLowerCase())} tasks take ×${cr.r.toFixed(2)} your estimate (${cr.n} logged). Suggested estimate: <b>${fm(sug)}</b> `+(sug!==+g('f_dur').value?'<button class="sm" id="f_apply">Use it</button>':'')}
 dlg.addEventListener('change',e=>{if(e.target.id==='f_act'&&editing)editing.actTouched=true;
+  if(e.target.id==='f_sesact'){const w=getWeek(view.monday,true),id=e.target.dataset.id,v=e.target.value;w.sesAct=w.sesAct||{};if(v==='')delete w.sesAct[id];else w.sesAct[id]=+v;save(wid(sem().id,view.monday))}
   if(e.target.id==='f_dur'&&editing&&!editing.actTouched&&!editing.t.actual){const a=document.getElementById('f_act'),v=e.target.value;if(![...a.options].some(o=>o.value===v))a.add(new Option(fm(+v),v));a.value=v}if(e.target.id==='x_course')document.getElementById('x_namel').style.display=e.target.value?'none':'';if(['f_course','f_type','f_dur'].includes(e.target.id))hint();
   if(e.target.id==='f_course'){const ty=document.getElementById('f_type'),cur=ty.value,ts=typesFor(e.target.value);ty.innerHTML=opts(ts.map(t=>[t,t]),ts.includes(cur)?cur:ts[0]);lifeMode();hint()}
   if(e.target.id==='f_course'&&editing&&editing.mon){const m=document.getElementById('f_mat');m.innerHTML=matOpts(editing.mon,e.target.value,+m.value||0)}
@@ -957,9 +960,12 @@ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.
      not while picking an autocomplete entry, and not in the note field, where Enter is a new line (Cmd+Enter saves there). */
   if(e.key==='Enter'&&!e.defaultPrevented&&!e.isComposing&&modal.classList.contains('open')){const tg=e.target;
     if(tg.tagName==='BUTTON'||(tg.tagName==='TEXTAREA'&&!e.metaKey))return;const p=dlg.querySelector('button.pri');if(p){e.preventDefault();p.click()}}});
+/* choices for a session's actual length: 5-minute steps up to 30 min over the planned length (plus a stored odd value) */
+const sesLens=(dur,cur)=>{const out=[];for(let m=5;m<=+dur+30;m+=5)if(m!==+dur)out.push(m);if(cur!=null&&!out.includes(+cur)&&+cur!==+dur)out.push(+cur);return out.sort((a,b)=>a-b)};
 function openSession(id){const x=sesById(id);if(!x)return;const w=getWeek(view.monday,false),off=w&&w.cancelled.includes(id),wn=weekNo(view.monday);
   editing={ses:id};dlg.innerHTML=`<h2>${esc(sesName(x))} ${esc(x.kind.toLowerCase())}</h2><p class="note">${DAYS[x.day]} · ${fm(x.dur)} · ${x.once?'only this week':x.freq==='weekly'?'every week':'week '+x.freq+' only'}</p>
   ${x.kind==='Lecture'&&!off&&!missedIn(view.monday).includes(id)?`<div style="margin-top:12px"><span style="font-size:13px;color:var(--mute)">How well did you understand this lecture? (default ${LEC_DEFAULT})</span><div class="und">${[1,2,3,4,5,6,7,8,9,10].map(n=>`<button type="button" data-lu="${n}" data-id="${esc(id)}" aria-pressed="${lecUnd(view.monday,id)===n}">${n}</button>`).join('')}</div></div>`:''}
+  ${!off&&!missedIn(view.monday).includes(id)?`<div class="form" style="grid-template-columns:1fr"><label>How long it actually took this week<select id="f_sesact" data-id="${esc(id)}">${opts([['','As planned ('+fm(x.dur)+')'],...sesLens(x.dur,w&&w.sesAct?w.sesAct[id]:null).map(d=>[d,fm(d)])],w&&w.sesAct&&w.sesAct[id]!=null?w.sesAct[id]:'')}</select></label></div>`:''}
   ${x.course&&x.kind==='Lecture'&&wn>=1?`<div class="form" style="grid-template-columns:1fr"><label>Topic of ${esc(sesName(x))} in week ${wn}<input id="f_topic" value="${esc(topic(x.course,wn))}" placeholder="e.g. Newton's laws"></label></div>`:''}
   <div class="acts" style="margin-top:16px">${x.course?`<button data-sesact="wrap" data-id="${esc(id)}">+ Wrap-up / notes for this</button>`:''}${off?'':`<button data-sesact="miss" data-id="${esc(id)}">${missedIn(view.monday).includes(id)?'I attended after all':"I didn't attend"}</button>`}${x.once?`<button data-sesact="delextra" data-id="${esc(id)}">Remove</button>`:`<button data-sesact="cancel" data-id="${esc(id)}">${off?'Restore for this week':'Cancelled this week'}</button>`}<button class="pri" data-sesact="close" data-id="${esc(id)}">Done</button></div>`;modal.classList.add('open')}
 function openExtra(day){const s=sem();editing={extra:1};
