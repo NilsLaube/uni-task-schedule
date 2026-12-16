@@ -16,7 +16,7 @@ The whole app is one HTML page (`index.html`) inside a small native macOS window
 - Drag tasks between days. Double-click an empty spot to add a task.
 - Titles autocomplete from earlier tasks, copying their course, type, duration and deadline. Enter saves any dialog.
 - Optional recap suggestions when the retention estimate says a week's material is fading.
-- Log time spent and sleep per night.
+- Log time spent and sleep per night. Lectures and exercise classes that end early can get their actual length for that week.
 
 **Overview:** every task of the semester by course and week: done, open, overdue, or still to come from templates.
 
